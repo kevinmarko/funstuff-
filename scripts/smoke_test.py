@@ -82,6 +82,8 @@ def main() -> int:
     saw_error = False
     final_stop_reason = None
     needs_approval = False
+    github_calls: dict[str, str] = {}  # event id -> tool name
+    github_ok = 0
     last_tool = None
 
     # Stream-first: open the stream, then send — sending first risks missing
@@ -105,6 +107,10 @@ def main() -> int:
                         print(block.text, end="", flush=True)
             elif event.type == "agent.mcp_tool_use":
                 last_tool = getattr(event, "name", None)
+                github_calls[event.id] = last_tool or "?"
+            elif event.type == "agent.mcp_tool_result":
+                if not getattr(event, "is_error", False):
+                    github_ok += 1
             elif event.type == "session.error":
                 saw_error = True
                 message = event.error.message if event.error else "unknown error"
@@ -146,7 +152,14 @@ def main() -> int:
             print(f"  stop_reason: {final_stop_reason.type}", file=sys.stderr)
         return 1
 
-    print("PASS: agent responded and session reached a terminal state.")
+    # A reply alone proves nothing: "I can't access that repository" is a reply too.
+    if github_ok == 0:
+        tried = ", ".join(sorted(set(github_calls.values()))) or "none"
+        print(f"FAIL: the agent replied, but no GitHub tool call succeeded (tools tried: {tried}).", file=sys.stderr)
+        print("  Check the vault's GitHub credential (scripts/add_github_credential.sh) and the repository name.", file=sys.stderr)
+        return 1
+
+    print(f"PASS: {github_ok} GitHub tool call(s) succeeded and the agent replied.")
     return 0
 
 
