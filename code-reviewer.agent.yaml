@@ -73,8 +73,31 @@ tools:
   # GitHub MCP tools — routed through the mcp_toolset. Auth for this server
   # comes from a vault attached at session-create time (vault_ids), not from
   # this agent config.
+  #
+  # Permissions: an MCP toolset asks for approval before every call unless told
+  # otherwise, which leaves a session waiting (`requires_action`) on its first
+  # GitHub read. Only the read tools named below run without asking. Everything
+  # else — posting a review, commenting, merging, pushing, and any tool the
+  # server adds later — keeps the default and waits for a `user.tool_confirmation`.
+  # Do not turn this round (allow by default, ask for a list): a tool missing
+  # from the list would then run unasked.
+  #
+  # The names must match what the server reports. A read tool that still asks is
+  # safe; add it here once you have seen its name in an `agent.mcp_tool_use` event.
   - type: mcp_toolset
     mcp_server_name: github
+    default_config:
+      permission_policy: {type: always_ask}
+    configs:
+      - {name: get_me, permission_policy: {type: always_allow}}
+      - {name: list_pull_requests, permission_policy: {type: always_allow}}
+      - {name: search_pull_requests, permission_policy: {type: always_allow}}
+      - {name: pull_request_read, permission_policy: {type: always_allow}}
+      - {name: get_file_contents, permission_policy: {type: always_allow}}
+      - {name: list_commits, permission_policy: {type: always_allow}}
+      - {name: get_commit, permission_policy: {type: always_allow}}
+      - {name: list_branches, permission_policy: {type: always_allow}}
+      - {name: search_code, permission_policy: {type: always_allow}}
 
 mcp_servers:
   - type: url

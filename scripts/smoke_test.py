@@ -81,6 +81,10 @@ def main() -> int:
     got_response = False
     saw_error = False
     final_stop_reason = None
+    needs_approval = False
+    github_calls: dict[str, str] = {}  # event id -> tool name
+    github_ok = 0
+    last_tool = None
 
     # Stream-first: open the stream, then send — sending first risks missing
     # events emitted before the SSE connection is live.
@@ -101,19 +105,25 @@ def main() -> int:
                     if block.type == "text" and block.text:
                         got_response = True
                         print(block.text, end="", flush=True)
+            elif event.type == "agent.mcp_tool_use":
+                last_tool = getattr(event, "name", None)
+                github_calls[event.id] = last_tool or "?"
+            elif event.type == "agent.mcp_tool_result":
+                if not getattr(event, "is_error", False):
+                    github_ok += 1
             elif event.type == "session.error":
                 saw_error = True
                 message = event.error.message if event.error else "unknown error"
                 print(f"\n[session.error] {message}", file=sys.stderr)
             elif event.type == "session.status_idle":
-                # A bare status_idle can be transient (e.g. between parallel
-                # tool calls, or waiting on a tool_confirmation /
-                # custom_tool_result). Only stop when the reason isn't
-                # "requires_action" — see shared/managed-agents-client-patterns.md
-                # Pattern 5.
+                # "requires_action" means the session is waiting for THIS
+                # script: a tool call needs approval. The smoke test never
+                # approves anything, so waiting on would hang for good —
+                # stop and say so. Any other idle ends the turn.
                 final_stop_reason = event.stop_reason
-                if event.stop_reason is None or event.stop_reason.type != "requires_action":
-                    break
+                if event.stop_reason is not None and event.stop_reason.type == "requires_action":
+                    needs_approval = True
+                break
             elif event.type == "session.status_terminated":
                 break
 
@@ -123,13 +133,33 @@ def main() -> int:
         print("FAIL: session reported an error.", file=sys.stderr)
         return 1
 
+    if needs_approval:
+        tool = f" ({last_tool})" if last_tool else ""
+        print(f"FAIL: the agent is waiting for approval of a tool call{tool}.", file=sys.stderr)
+        print(
+            "  code-reviewer.agent.yaml lets only the named GitHub read tools run without asking.\n"
+            "  If the agent was created before that list existed, update it:\n"
+            "    ant beta:agents update --agent-id \"$AGENT_ID\" --version N < code-reviewer.agent.yaml\n"
+            "  and put the new version in .managed-agents.env. If this tool only reads, add its name to the list.\n"
+            f"  The session is left waiting: {session.id}",
+            file=sys.stderr,
+        )
+        return 1
+
     if not got_response:
         print("FAIL: no agent.message text received before the session went idle.", file=sys.stderr)
         if final_stop_reason is not None:
             print(f"  stop_reason: {final_stop_reason.type}", file=sys.stderr)
         return 1
 
-    print("PASS: agent responded and session reached a terminal state.")
+    # A reply alone proves nothing: "I can't access that repository" is a reply too.
+    if github_ok == 0:
+        tried = ", ".join(sorted(set(github_calls.values()))) or "none"
+        print(f"FAIL: the agent replied, but no GitHub tool call succeeded (tools tried: {tried}).", file=sys.stderr)
+        print("  Check the vault's GitHub credential (scripts/add_github_credential.sh) and the repository name.", file=sys.stderr)
+        return 1
+
+    print(f"PASS: {github_ok} GitHub tool call(s) succeeded and the agent replied.")
     return 0
 
 

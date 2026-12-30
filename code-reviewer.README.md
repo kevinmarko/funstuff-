@@ -14,7 +14,7 @@ Model: `claude-opus-4-8`. Toolset: `agent_toolset_20260401` + GitHub MCP.
 >
 > ```sh
 > scripts/setup.sh --apply                                  # agent + environment + vault
-> GITHUB_MCP_TOKEN=ghp_xxx scripts/add_github_credential.sh  # vault credential (manual rotation — see script header)
+> scripts/add_github_credential.sh                          # vault credential; asks for the token (manual rotation — see script header)
 > python scripts/smoke_test.py OWNER/REPO                    # confirms MCP auth + repo access
 > ```
 
@@ -93,6 +93,12 @@ YAML
 Replace `OWNER/REPO` with the target repo. A successful smoke test looks like
 one `agent.message` with the 3 PRs, then `session.status_idle` with a terminal
 `stop_reason` (not `requires_action`).
+
+If it ends in `requires_action`, a GitHub tool asked for approval. The agent
+config lets only the read tools it names run without asking; everything else
+(posting, merging, pushing, tools the server adds later) waits for a
+`user.tool_confirmation`. An agent created before that list was added still asks
+for every call: update it with `ant beta:agents update` and the current YAML.
 
 ### Real review kickoff
 
