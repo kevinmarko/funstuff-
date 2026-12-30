@@ -94,6 +94,12 @@ Replace `OWNER/REPO` with the target repo. A successful smoke test looks like
 one `agent.message` with the 3 PRs, then `session.status_idle` with a terminal
 `stop_reason` (not `requires_action`).
 
+If it ends in `requires_action`, a GitHub tool asked for approval. The agent
+config lets only the read tools it names run without asking; everything else
+(posting, merging, pushing, tools the server adds later) waits for a
+`user.tool_confirmation`. An agent created before that list was added still asks
+for every call: update it with `ant beta:agents update` and the current YAML.
+
 ### Real review kickoff
 
 ```
