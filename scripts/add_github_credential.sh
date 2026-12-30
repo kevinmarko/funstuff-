@@ -9,9 +9,12 @@
 # showing it. GITHUB_MCP_TOKEN is still read when it is already exported (from
 # a secret manager, say), but do not type `GITHUB_MCP_TOKEN=ghp_... script`:
 # that line lands in shell history. The token is never accepted as a CLI
-# argument, never echoed, logged or written to a file, and it is handed to
-# `ant` on standard input, not on its command line, where other programs on
-# the machine could read it while `ant` runs.
+# argument, never echoed or logged, and it is handed to `ant` on standard
+# input, not on its command line, where other programs on the machine could
+# read it while `ant` runs. One exception to "never in a file": replacing a
+# token uses a here-string so that `ant` cannot miss the body (a missed body
+# there would change nothing and still report success), and older bash keeps
+# a here-string in a private temporary file for the moment `ant` starts.
 #
 # KNOWN GAP: this creates the credential WITHOUT a `refresh` block, so the
 # token will not auto-renew — GitHub Copilot MCP's OAuth app registration
@@ -92,9 +95,12 @@ else
   # of script output.
   body=$(printf 'display_name: GitHub Copilot MCP\nauth:\n  type: mcp_oauth\n  mcp_server_url: "%s"\n  access_token: "%s"\n' \
     "$GITHUB_MCP_SERVER_URL" "$GITHUB_MCP_TOKEN")
-  if ! CRED_ID=$(ant beta:vaults:credentials create \
+  # Piped from printf, not a here-string: bash can put a here-string in a
+  # temporary file. If `ant` should miss a piped body it stops ("Required
+  # flag") and sends nothing, because `auth` is required here.
+  if ! CRED_ID=$(printf '%s' "$body" | ant beta:vaults:credentials create \
     --vault-id "$VAULT_ID" \
-    --transform id -r <<<"$body"); then
+    --transform id -r); then
     echo "error: the credential was not created." >&2
     echo "If the vault already holds a GitHub credential (409 conflict), find its id:" >&2
     echo "  ant beta:vaults:credentials list --vault-id \"$VAULT_ID\"" >&2
