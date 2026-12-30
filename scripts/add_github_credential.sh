@@ -15,6 +15,11 @@
 # from this environment. Until that's resolved, treat this as a manual
 # rotation: re-run this script with a fresh token when the old one expires.
 #
+# The first run creates the credential and saves its id as GITHUB_CRED_ID in
+# .managed-agents.env. Later runs replace the token of that credential: a
+# vault takes only one active credential per MCP server address, so creating
+# a second one is refused (409 conflict).
+#
 # Requires: `ant` CLI installed and authenticated; scripts/setup.sh already
 # run with --apply (needs VAULT_ID from .managed-agents.env).
 #
@@ -52,21 +57,36 @@ if ! command -v ant >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "Adding GitHub Copilot MCP credential to vault $VAULT_ID ..."
+if [[ -n "${GITHUB_CRED_ID:-}" ]]; then
+  echo "Replacing the token of credential $GITHUB_CRED_ID in vault $VAULT_ID ..."
+  # Same auth type as it was created with: the address cannot be changed, only the token.
+  ant beta:vaults:credentials update \
+    --vault-id "$VAULT_ID" \
+    --credential-id "$GITHUB_CRED_ID" \
+    --auth "{type: mcp_oauth, access_token: \"$GITHUB_MCP_TOKEN\"}" > /dev/null
+  echo "Token replaced."
+else
+  echo "Adding GitHub Copilot MCP credential to vault $VAULT_ID ..."
 
-# The token is passed via a variable expanded into the --auth JSON, never
-# printed. `set +x` (already off) and no `echo "$GITHUB_MCP_TOKEN"` anywhere
-# in this file keeps it out of script output.
-ant beta:vaults:credentials create \
-  --vault-id "$VAULT_ID" \
-  --display-name "GitHub Copilot MCP" \
-  --auth "{type: mcp_oauth, mcp_server_url: \"$GITHUB_MCP_SERVER_URL\", access_token: \"$GITHUB_MCP_TOKEN\"}" \
-  --transform id -r > /tmp/.gh_cred_id
+  # The token is passed via a variable expanded into the --auth JSON, never
+  # printed. `set +x` (already off) and no `echo "$GITHUB_MCP_TOKEN"` anywhere
+  # in this file keeps it out of script output.
+  if ! CRED_ID=$(ant beta:vaults:credentials create \
+    --vault-id "$VAULT_ID" \
+    --display-name "GitHub Copilot MCP" \
+    --auth "{type: mcp_oauth, mcp_server_url: \"$GITHUB_MCP_SERVER_URL\", access_token: \"$GITHUB_MCP_TOKEN\"}" \
+    --transform id -r); then
+    echo "error: the credential was not created." >&2
+    echo "If the vault already holds a GitHub credential (409 conflict), find its id:" >&2
+    echo "  ant beta:vaults:credentials list --vault-id \"$VAULT_ID\"" >&2
+    echo "add a line GITHUB_CRED_ID=<that id> to $ENV_FILE and run this script again." >&2
+    exit 1
+  fi
 
-CRED_ID=$(cat /tmp/.gh_cred_id)
-rm -f /tmp/.gh_cred_id
+  printf 'GITHUB_CRED_ID=%s\n' "$CRED_ID" >> "$ENV_FILE"
+  echo "Credential created: $CRED_ID (id saved to $ENV_FILE)"
+fi
 
-echo "Credential created: $CRED_ID"
 echo
 echo "NOTE: no refresh token configured — this credential will need to be"
 echo "rotated manually (re-run this script) when it expires. See the"
