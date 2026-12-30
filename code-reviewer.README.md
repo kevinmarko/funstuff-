@@ -14,7 +14,7 @@ Model: `claude-opus-4-8`. Toolset: `agent_toolset_20260401` + GitHub MCP.
 >
 > ```sh
 > scripts/setup.sh --apply                                  # agent + environment + vault
-> GITHUB_MCP_TOKEN=ghp_xxx scripts/add_github_credential.sh  # vault credential (manual rotation — see script header)
+> scripts/add_github_credential.sh                          # vault credential; asks for the token (manual rotation — see script header)
 > python scripts/smoke_test.py OWNER/REPO                    # confirms MCP auth + repo access
 > ```
 

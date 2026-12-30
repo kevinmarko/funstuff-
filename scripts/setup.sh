@@ -13,9 +13,11 @@
 #   scripts/setup.sh --apply      # creates the agent, environment, and vault
 #   scripts/setup.sh --apply --force   # re-create even if .managed-agents.env exists
 #
-# On success, writes AGENT_ID / AGENT_VERSION / ENV_ID / VAULT_ID to
-# .managed-agents.env for scripts/add_github_credential.sh and
-# scripts/smoke_test.py to consume.
+# Writes AGENT_ID / AGENT_VERSION / ENV_ID / VAULT_ID to .managed-agents.env
+# for scripts/add_github_credential.sh and scripts/smoke_test.py to consume.
+# Each id is written as soon as its resource exists, so a run that fails
+# half-way can simply be run again: it makes only what is still missing
+# instead of a second agent.
 
 set -euo pipefail
 
@@ -38,7 +40,13 @@ for arg in "$@"; do
   esac
 done
 
+AGENT_ID="" AGENT_VERSION="" ENV_ID="" VAULT_ID=""
 if [[ -f "$ENV_FILE" && "$FORCE" != true ]]; then
+  # shellcheck source=/dev/null
+  source "$ENV_FILE"
+fi
+
+if [[ -n "$AGENT_ID" && -n "$AGENT_VERSION" && -n "$ENV_ID" && -n "$VAULT_ID" ]]; then
   echo "Found existing $ENV_FILE — resources already provisioned:"
   echo
   cat "$ENV_FILE"
@@ -53,6 +61,10 @@ if [[ "$FORCE" == true && -f "$ENV_FILE" ]]; then
     echo "Aborted."
     exit 1
   fi
+fi
+
+if [[ -n "$AGENT_ID$ENV_ID$VAULT_ID" ]]; then
+  echo "Found a half-finished $ENV_FILE from an earlier run: only what is missing will be created."
 fi
 
 if [[ "$APPLY" != true ]]; then
@@ -81,31 +93,40 @@ if ! command -v ant >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "Creating agent from $AGENT_YAML ..."
-AGENT_ID=$(ant beta:agents create < "$AGENT_YAML" --transform id -r)
-AGENT_VERSION=$(ant beta:agents retrieve --agent-id "$AGENT_ID" --transform version -r)
+# With --force, start the file again; the old resources are not deleted.
+if [[ "$FORCE" == true ]]; then : > "$ENV_FILE"; fi
+save() { printf '%s=%s\n' "$1" "$2" >> "$ENV_FILE"; }
+
+if [[ -z "$AGENT_ID" ]]; then
+  echo "Creating agent from $AGENT_YAML ..."
+  AGENT_ID=$(ant beta:agents create < "$AGENT_YAML" --transform id -r)
+  save AGENT_ID "$AGENT_ID"
+fi
+if [[ -z "$AGENT_VERSION" ]]; then
+  AGENT_VERSION=$(ant beta:agents retrieve --agent-id "$AGENT_ID" --transform version -r)
+  save AGENT_VERSION "$AGENT_VERSION"
+fi
 echo "  AGENT_ID=$AGENT_ID (version $AGENT_VERSION)"
 
-echo "Creating environment ..."
-ENV_ID=$(ant beta:environments create \
-  --name code-reviewer-env \
-  --config '{type: cloud, networking: {type: unrestricted}}' \
-  --transform id -r)
+if [[ -z "$ENV_ID" ]]; then
+  echo "Creating environment ..."
+  ENV_ID=$(ant beta:environments create \
+    --name code-reviewer-env \
+    --config '{type: cloud, networking: {type: unrestricted}}' \
+    --transform id -r)
+  save ENV_ID "$ENV_ID"
+fi
 echo "  ENV_ID=$ENV_ID"
 
-echo "Creating vault (empty — add the GitHub credential separately) ..."
-VAULT_ID=$(ant beta:vaults create \
-  --display-name "Code Reviewer credentials" \
-  --transform id -r)
+if [[ -z "$VAULT_ID" ]]; then
+  echo "Creating vault (empty — add the GitHub credential separately) ..."
+  VAULT_ID=$(ant beta:vaults create \
+    --display-name "Code Reviewer credentials" \
+    --transform id -r)
+  save VAULT_ID "$VAULT_ID"
+fi
 echo "  VAULT_ID=$VAULT_ID"
-
-cat > "$ENV_FILE" <<EOF
-AGENT_ID=$AGENT_ID
-AGENT_VERSION=$AGENT_VERSION
-ENV_ID=$ENV_ID
-VAULT_ID=$VAULT_ID
-EOF
 
 echo
 echo "Wrote $ENV_FILE"
-echo "Next: GITHUB_MCP_TOKEN=<token> scripts/add_github_credential.sh"
+echo "Next: scripts/add_github_credential.sh   (it asks for the GitHub token)"
